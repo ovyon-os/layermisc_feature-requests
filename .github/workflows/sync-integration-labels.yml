@@ -1,0 +1,72 @@
+name: Sync integration labels
+
+on:
+  schedule:
+    - cron: '0 2 * * *'  # Run daily at 2 AM UTC
+  workflow_dispatch:  # Allow manual triggering
+
+jobs:
+  sync-labels:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # This is required to create the new labels
+    steps:
+      - name: Sync integration labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Fetch all integrations from OVYON OS
+            const response = await fetch('https://next.ovyon.io/integrations.json');
+            const integrationsData = await response.json();
+            
+            // Get all existing labels with pagination
+            const existingLabels = [];
+            let page = 1;
+            let hasMore = true;
+            
+            while (hasMore) {
+              const labelsResponse = await github.rest.issues.listLabelsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+                page: page
+              });
+              
+              existingLabels.push(...labelsResponse.data);
+              hasMore = labelsResponse.data.length === 100;
+              page++;
+            }
+            
+            const existingLabelNames = new Set(existingLabels.map(label => label.name));
+            
+            // Create or update labels for each integration
+            for (const [domain, integration] of Object.entries(integrationsData)) {
+              const labelName = `integration: ${domain}`;
+              const labelDescription = integration.title;
+              
+              if (existingLabelNames.has(labelName)) {
+                // Update existing label description if needed
+                const existingLabel = existingLabels.find(label => label.name === labelName);
+                if (existingLabel.description !== labelDescription) {
+                  await github.rest.issues.updateLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    name: labelName,
+                    description: labelDescription
+                  });
+                  console.log(`Updated label: ${labelName}`);
+                }
+              } else {
+                // Create new label
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name: labelName,
+                  description: labelDescription,
+                  color: 'ededed'  // Light gray color for integration labels
+                });
+                console.log(`Created label: ${labelName}`);
+              }
+            }
+            
+            console.log(`Processed ${Object.keys(integrationsData).length} integrations`);
